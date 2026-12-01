@@ -56,7 +56,7 @@ export function MaintenanceTimeline({
         <div className="text-center py-8 text-gray-500 dark:text-gray-400">
           <Wrench className="h-12 w-12 mx-auto mb-3 opacity-40" />
           <p>No maintenance records yet</p>
-          <p className="text-sm dark:text-gray-400">
+          <p className="text-sm dark:text-gray-400  ">
             Start logging maintenance activities
           </p>
         </div>

@@ -71,7 +71,10 @@ export async function fetchApi<T = any>(
   const { response, data } = await fetchWithAuth<T>(url, options);
 
   if (!response.ok) {
-    throw new Error((data as { error?: string } | null)?.error || "API Error");
+    const err = (data as { error?: string; details?: string } | null) || null;
+    throw new Error(
+      [err?.error, err?.details].filter(Boolean).join(": ") || "API Error"
+    );
   }
 
   return (data ?? {}) as T;

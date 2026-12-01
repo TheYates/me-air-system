@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { departments, equipment } from "@/db/schema";
+import { departments, equipment, activities } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 
 export async function GET(
@@ -55,11 +55,13 @@ export async function PUT(
       .update(departments)
       .set({
         name: body.name,
-        description: body.description,
-        location: body.location,
-        headOfDepartment: body.headOfDepartment,
-        contactNumber: body.contactNumber,
+        manager: body.manager,
         email: body.email,
+        phone: body.phone,
+        description: body.description,
+        subUnits: body.subUnits ?? body.sub_units,
+        budget: body.budget,
+        employees: body.employees,
         updatedAt: new Date(),
       })
       .where(eq(departments.id, departmentId))
@@ -89,7 +91,21 @@ export async function DELETE(
   try {
     const { id } = await params;
     const departmentId = parseInt(id);
-
+    if (!Number.isInteger(departmentId)) {
+      return NextResponse.json(
+        { error: "Invalid department ID" },
+        { status: 400 }
+      );
+    }
+    // Unassign equipment & activities so delete leaves no orphans
+    await db
+      .update(equipment)
+      .set({ departmentId: null })
+      .where(eq(equipment.departmentId, departmentId));
+    await db
+      .update(activities)
+      .set({ departmentId: null })
+      .where(eq(activities.departmentId, departmentId));
     const result = await db
       .delete(departments)
       .where(eq(departments.id, departmentId))
@@ -105,8 +121,9 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Error deleting department:", error);
+    const details = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
-      { error: "Failed to delete department" },
+      { error: "Failed to delete department", details },
       { status: 500 }
     );
   }

@@ -87,25 +87,89 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
 
+    if (!body.name || !String(body.name).trim()) {
+      return NextResponse.json(
+        { error: "Department name is required" },
+        { status: 400 }
+      );
+    }
+
+    const asText = (v: unknown) =>
+
+      v === undefined || v === null ? null : String(v).trim() || null;
+
+    const rawSubUnits = body.subUnits ?? body.sub_units ?? null;
+
+    const subUnits = Array.isArray(rawSubUnits)
+
+      ? rawSubUnits.map((u: unknown) => String(u).trim()).filter(Boolean)
+
+      : rawSubUnits === null
+
+        ? []
+
+        : null;
+
+    const budgetNum =
+
+      body.budget === undefined || body.budget === null || body.budget === ""
+
+        ? null
+
+        : Number(body.budget);
+
+    const employeesNum =
+
+      body.employees === undefined ||
+
+      body.employees === null ||
+
+      body.employees === ""
+
+        ? null
+
+        : Number(body.employees);
+
+
+    if (budgetNum !== null && !Number.isFinite(budgetNum)) {
+
+      return NextResponse.json({ error: "Invalid budget value" }, { status: 400 });
+
+    }
+
+    if (employeesNum !== null && !Number.isInteger(employeesNum)) {
+
+      return NextResponse.json(
+
+        { error: "Invalid employees value" },
+
+        { status: 400 }
+
+      );
+
+    }
+
+
     const newDepartment = await db
       .insert(departments)
       .values({
-        name: body.name,
-        manager: body.manager,
-        email: body.email,
-        phone: body.phone,
-        description: body.description,
-        subUnits: body.subUnits,
-        budget: body.budget,
-        employees: body.employees,
+        name: String(body.name).trim(),
+        manager: asText(body.manager),
+        email: asText(body.email),
+        phone: asText(body.phone),
+        description: asText(body.description),
+        subUnits,
+        budget: budgetNum === null ? null : String(budgetNum),
+        employees: employeesNum,
       })
       .returning();
 
     return NextResponse.json(newDepartment[0], { status: 201 });
   } catch (error) {
     console.error("Error creating department:", error);
+    const details = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
-      { error: "Failed to create department" },
+      { error: "Failed to create department", details },
       { status: 500 }
     );
   }
@@ -115,7 +179,11 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const { id, ...updateData } = body;
+    const { id, sub_units, ...rest } = body;
+    const updateData = { ...rest };
+    if (sub_units !== undefined && updateData.subUnits === undefined) {
+      updateData.subUnits = sub_units;
+    }
 
     if (!id) {
       return NextResponse.json(

@@ -36,6 +36,7 @@ import {
   Eye,
   Plus,
   X,
+  Trash2,
   Loader2,
   Search,
   LayoutGrid,
@@ -51,20 +52,45 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useQuery } from "@tanstack/react-query";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Department } from "@/types/department";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "sonner";
+import { DepartmentForm as DepartmentFormFields } from "@/components/department-form";
 
 const departmentSchema = z.object({
-  name: z.string().min(2, "Department name must be at least 2 characters"),
-  manager: z.string().min(2, "Manager name must be at least 2 characters"),
-  email: z.string().email("Please enter a valid email address"),
-  phone: z.string().optional(),
-  description: z.string().min(10, "Description must be at least 10 characters"),
+  name: z.string().trim().min(2, "Department name must be at least 2 characters"),
+  manager: z.string().trim().min(2, "Manager name must be at least 2 characters"),
+  email: z
+    .string()
+    .trim()
+    .optional()
+    .default("")
+    .refine(
+      (v) => v === "" || v === undefined || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+      "Please enter a valid email address"
+    ),
+  phone: z.string().trim().optional().default(""),
+  description: z
+    .string()
+    .trim()
+    .max(1000, "Description must be less than 1000 characters")
+    .optional()
+    .default(""),
 });
 
-type DepartmentFormData = z.infer<typeof departmentSchema>;
+type DepartmentFormData = z.input<typeof departmentSchema>;
 
 // Helper to format currency
 const formatCurrency = (value: number | null | undefined) => {
@@ -126,199 +152,122 @@ export default function DepartmentsPage() {
     setSubUnits(subUnits.filter((_, i) => i !== index));
   };
 
-  const onSubmit = async (data: DepartmentFormData) => {
+  const queryClient = useQueryClient();
+
+  const normalizeSubUnits = (value: unknown): string[] => {
+    if (!Array.isArray(value)) return [];
+    return (value as any[])
+      .map((unit) =>
+        typeof unit === "string" ? unit : unit?.name ?? unit?.label ?? ""
+      )
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+  };
+
+  const onSubmit = async (data: DepartmentFormData, isEdit = false) => {
     setIsSubmitting(true);
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    console.log("Department data:", { ...data, subUnits });
-    setIsSubmitting(false);
-    setIsAddDialogOpen(false);
-    setIsEditDialogOpen(false);
-    form.reset();
-    setSubUnits([]);
+    try {
+      const payload = {
+        name: data.name.trim(),
+        manager: data.manager.trim(),
+        email: data.email?.trim() || undefined,
+        phone: data.phone?.trim() || undefined,
+        description: data.description?.trim() || undefined,
+        subUnits,
+      };
+      if (isEdit && selectedDepartment?.id) {
+        await api.departments.update(selectedDepartment.id, payload);
+        toast.success("Department updated successfully");
+      } else {
+        await api.departments.create(payload);
+        toast.success("Department created successfully");
+      }
+      await queryClient.invalidateQueries({ queryKey: ["departments"] });
+      setIsAddDialogOpen(false);
+      setIsEditDialogOpen(false);
+      setSelectedDepartment(null);
+      form.reset();
+      setSubUnits([]);
+    } catch (error) {
+      console.error("Department save failed:", error);
+      toast.error(
+        error instanceof Error ? error.message : "Failed to save department"
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const openEditDialog = (department: any) => {
     setSelectedDepartment(department);
     form.reset({
-      name: department.name,
-      manager: department.manager,
-      email: department.email,
-      phone: department.phone,
-      description: department.description,
+      name: department.name ?? "",
+      manager: department.manager ?? "",
+      email: department.email ?? "",
+      phone: department.phone ?? "",
+      description: department.description ?? "",
     });
-    setSubUnits(department.subUnits?.map((unit: any) => unit.name) || []);
+    setSubUnits(normalizeSubUnits(department.sub_units ?? department.subUnits));
     setIsEditDialogOpen(true);
   };
 
-  const DepartmentForm = ({ isEdit = false }: { isEdit?: boolean }) => (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        {/* Basic Information Section */}
-        <div className="space-y-4">
-          <div className="flex items-center space-x-2 pb-2 border-b">
-            <Users className="h-5 w-5 text-blue-600" />
-            <h3 className="text-lg font-semibold">Basic Information</h3>
-          </div>
+  const handleAddOpenChange = (open: boolean) => {
+    if (open) {
+      setSelectedDepartment(null);
+      form.reset({ name: "", manager: "", email: "", phone: "", description: "" });
+      setSubUnits([]);
+      setSubUnitInput("");
+    }
+    setIsAddDialogOpen(open);
+  };
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Department Name *</FormLabel>
-                  <FormControl>
-                    <Input {...field} placeholder="e.g., Manufacturing" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+  const handleCancel = () => {
+    setIsAddDialogOpen(false);
+    setIsEditDialogOpen(false);
+    setSelectedDepartment(null);
+    form.reset();
+    setSubUnits([]);
+    setSubUnitInput("");
+  };
 
-            <FormField
-              control={form.control}
-              name="manager"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Department Manager *</FormLabel>
-                  <FormControl>
-                    <Input {...field} placeholder="e.g., John Smith" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+  const [departmentToDelete, setDepartmentToDelete] = useState<Department | null>(null);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-          <FormField
-            control={form.control}
-            name="description"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Description *</FormLabel>
-                <FormControl>
-                  <Textarea
-                    {...field}
-                    placeholder="Describe the department's purpose and responsibilities"
-                    className="min-h-[80px]"
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
+  const handleDeleteClick = (department: Department) => {
+    setDepartmentToDelete(department);
+    setIsDeleteDialogOpen(true);
+  };
 
-        {/* Contact Information Section */}
-        <div className="space-y-4">
-          <div className="flex items-center space-x-2 pb-2 border-b">
-            <Mail className="h-5 w-5 text-green-600" />
-            <h3 className="text-lg font-semibold">Contact Information</h3>
-          </div>
+  const handleDeleteConfirm = async () => {
+    if (!departmentToDelete) return;
+    setIsDeleting(true);
+    try {
+      await api.departments.delete(departmentToDelete.id);
+      await queryClient.invalidateQueries({ queryKey: ["departments"] });
+      toast.success("Department deleted successfully");
+      setIsDeleteDialogOpen(false);
+      setDepartmentToDelete(null);
+    } catch (error) {
+      console.error("Department delete failed:", error);
+      toast.error(
+        error instanceof Error ? error.message : "Failed to delete department"
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email Address *</FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      type="email"
-                      placeholder="department@company.com"
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="phone"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Phone Number</FormLabel>
-                  <FormControl>
-                    <Input {...field} placeholder="+1 (555) 123-4567" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-        </div>
-
-        {/* Sub-units Section */}
-        <div className="space-y-4">
-          <div className="flex items-center space-x-2 pb-2 border-b">
-            <Package className="h-5 w-5 text-orange-600" />
-            <h3 className="text-lg font-semibold">Sub-units</h3>
-          </div>
-
-          <div className="space-y-3">
-            <Input
-              placeholder="Type a sub-unit name and press Enter or comma to add"
-              onKeyDown={handleSubUnitInput}
-              value={subUnitInput}
-              onChange={(e) => setSubUnitInput(e.target.value)}
-            />
-
-            {subUnits.length === 0 ? (
-              <p className="text-sm text-gray-500 italic">
-                No sub-units added yet
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {subUnits.map((unit, index) => (
-                  <div
-                    key={index}
-                    className="bg-blue-50 border border-blue-200 text-blue-800 px-3 py-1 rounded-full text-sm flex items-center space-x-2"
-                  >
-                    <span>{unit}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeSubUnit(index)}
-                      className="text-blue-600 hover:text-blue-800"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <p className="text-sm text-muted-foreground">
-              Add specific areas or rooms within this department
-            </p>
-          </div>
-        </div>
-
-        {/* Form Actions */}
-        <div className="flex justify-end space-x-3 pt-6 border-t">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setIsAddDialogOpen(false);
-              setIsEditDialogOpen(false);
-              form.reset();
-              setSubUnits([]);
-            }}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isEdit ? "Update Department" : "Create Department"}
-          </Button>
-        </div>
-      </form>
-    </Form>
-  );
+  const formProps = {
+    form,
+    isSubmitting,
+    subUnits,
+    subUnitInput,
+    onSubUnitInputChange: setSubUnitInput,
+    onSubUnitKeyDown: handleSubUnitInput,
+    onRemoveSubUnit: removeSubUnit,
+    onCancel: handleCancel,
+  };
 
   const filteredDepartments = departmentData.filter(
     (dept) =>
@@ -355,7 +304,7 @@ export default function DepartmentsPage() {
               </Button>
             </div>
 
-            <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+            <Dialog open={isAddDialogOpen} onOpenChange={handleAddOpenChange}>
               <DialogTrigger asChild>
                 <Button size="sm">
                   <Plus className="h-4 w-4 mr-2" />
@@ -366,7 +315,7 @@ export default function DepartmentsPage() {
                 <DialogHeader>
                   <DialogTitle>Add New Department</DialogTitle>
                 </DialogHeader>
-                <DepartmentForm />
+                <DepartmentFormFields {...formProps} onSubmit={form.handleSubmit((d: DepartmentFormData) => onSubmit(d, false))} />
               </DialogContent>
             </Dialog>
           </div>
@@ -493,6 +442,15 @@ export default function DepartmentsPage() {
                           onClick={() => openEditDialog(department)}
                         >
                           <Edit className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-xs text-red-600 hover:text-red-700 hover:bg-red-50"
+                          title="Delete department"
+                          onClick={() => handleDeleteClick(department)}
+                        >
+                          <Trash2 className="h-3 w-3" />
                         </Button>
                       </div>
                     </CardContent>
@@ -637,6 +595,15 @@ export default function DepartmentsPage() {
                                 >
                                   <Edit className="h-4 w-4" />
                                 </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                                  title="Delete department"
+                                  onClick={() => handleDeleteClick(department)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
                               </div>
                             </TableCell>
                           </TableRow>
@@ -669,7 +636,7 @@ export default function DepartmentsPage() {
               Edit Department - {selectedDepartment?.name}
             </DialogTitle>
           </DialogHeader>
-          <DepartmentForm isEdit={true} />
+          <DepartmentFormFields {...formProps} isEdit onSubmit={form.handleSubmit((d: DepartmentFormData) => onSubmit(d, true))} />
         </DialogContent>
       </Dialog>
 
@@ -772,6 +739,39 @@ export default function DepartmentsPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Delete Confirmation */}
+      <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete department</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete {departmentToDelete ? departmentToDelete.name : "this department"}?{" "}
+              {(departmentToDelete?.equipment_count || 0) > 0
+                ? "Equipment in this department will be unassigned. "
+                : null}
+              This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteConfirm}
+              disabled={isDeleting}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                "Delete"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
